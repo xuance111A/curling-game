@@ -1,0 +1,106 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>冰壶大作战 · Curling Clash</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;background:radial-gradient(1000px 600px at 50% -10%,#1d4e79,#071a2e 70%);color:#eaf6ff;min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:14px}
+h1{margin:4px 0 2px;font-size:30px;letter-spacing:2px;text-shadow:0 2px 14px #38bdf8}.sub{opacity:.8;font-size:13px;margin-bottom:10px}
+#hud{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-bottom:10px}.card{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.25);border-radius:12px;padding:7px 16px;font-weight:700;backdrop-filter:blur(6px)}
+.red{color:#ff7b7b}.yel{color:#ffd94d}canvas{border-radius:18px;box-shadow:0 18px 50px rgba(0,0,0,.55),0 0 0 3px rgba(255,255,255,.15);max-width:96vw;height:auto;cursor:crosshair;background:#dff3ff}
+#bar{width:min(920px,96vw);margin-top:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:center}
+button{background:linear-gradient(180deg,#38bdf8,#0284c7);color:#fff;border:0;border-radius:999px;padding:10px 22px;font-size:16px;font-weight:800;cursor:pointer;box-shadow:0 6px 18px rgba(2,132,199,.5)}button:active{transform:scale(.97)}
+#msg{font-weight:700;min-height:22px}.help{opacity:.75;font-size:12.5px;text-align:center;line-height:1.7;max-width:920px}
+#powerWrap{flex:1;min-width:180px;height:16px;background:rgba(255,255,255,.15);border-radius:99px;overflow:hidden}#power{height:100%;width:0;background:linear-gradient(90deg,#4ade80,#facc15,#ef4444)}
+</style></head><body>
+<h1>🥌 冰壶大作战</h1><div class="sub">CURLING CLASH · 把石头停进圆心，撞飞对手的石头！</div>
+<div id="hud"><div class="card">🔴 你 <span id="ps">0</span> 分 · 剩 <span id="pl">8</span> 壶</div><div class="card">🟡 AI <span id="as">0</span> 分 · 剩 <span id="al">8</span> 壶</div><div class="card">第 <span id="round">1</span>/3 局</div><div class="card" id="turn">轮到你</div></div>
+<canvas id="c" width="920" height="520"></canvas>
+<div id="bar"><div id="powerWrap"><div id="power"></div></div><button id="shoot">发射！(空格)</button><button id="reset">重开</button></div>
+<div id="msg">移动鼠标瞄准，按住空格/鼠标蓄力，松开发射。←→ 微调角度，A/D 加旋转（会拐弯）</div>
+<div class="help">玩法：每局双方各 8 壶轮流投。壶停下后，离圆心最近一方的壶计分：每个比对方最近壶更近的壶得 1 分。3 局总分高者胜。旋转越大拐弯越明显，力度太大会冲出界外作废。</div>
+<script>
+const cv=document.getElementById('c'),x=cv.getContext('2d'),W=920,H=520;
+const house={x:740,y:260,r:[110,78,46,16]},start={x:120,y:260},R=17;
+let stones=[],cur=null,aim=-0.0,power=0,charging=false,spin=0,turn='P',pLeft=8,aLeft=8,pScore=0,aScore=0,round=1,state='aim',msgT=0;
+const $=id=>document.getElementById(id);
+function newStone(who){cur={x:start.x,y:start.y,vx:0,vy:0,who,spin:0,moving:false,dead:false};state='aim';power=0;spin=0;aim=0;updateHud()}
+function updateHud(){$('ps').textContent=pScore;$('as').textContent=aScore;$('pl').textContent=pLeft;$('al').textContent=aLeft;$('round').textContent=round;$('turn').textContent=state==='over'?'比赛结束':(turn==='P'?'轮到你 🔴':'AI 思考中 🟡');$('power').style.width=(power*100)+'%'}
+function say(s){$('msg').textContent=s}
+function shoot(){if(state!=='aim'||!cur)return;const sp=3.2+power*7.5;cur.vx=Math.cos(aim)*sp;cur.vy=Math.sin(aim)*sp;cur.spin=spin;cur.moving=true;state='slide';if(turn==='P')pLeft--;else aLeft--;power=0;updateHud();say(spin>0.3?'带右旋出手！':spin<-0.3?'带左旋出手！':'直球出手！')}
+function aiShoot(){ // aim at house center or knock player stone
+ let tx=house.x+(Math.random()*50-25),ty=house.y+(Math.random()*50-25);
+ const best=stones.filter(s=>!s.dead&&s.who==='P').sort((a,b)=>dist(a,house)-dist(b,house))[0];
+ if(best&&dist(best,house)<55&&Math.random()<0.65){tx=best.x;ty=best.y}
+ aim=Math.atan2(ty-start.y,tx-start.x)+(Math.random()*0.02-0.01);
+ const d=Math.hypot(tx-start.x,ty-start.y);power=Math.min(1,Math.max(.15,(d/ (0.99/(1-0.99)) /7.5 -3.2/7.5)*0.92+Math.random()*0.08));
+ // simpler tuned power
+ power=Math.min(.95,Math.max(.2,(d-260)/620+Math.random()*0.07));
+ spin=(Math.random()*1.2-0.6);setTimeout(shoot,500)}
+function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y)}
+function physics(){
+ let any=false;const all=cur&&cur.moving?[...stones,cur]:stones;
+ for(const s of all){if(s.dead)continue;const sp=Math.hypot(s.vx,s.vy);if(sp>0.02){any=true;
+   // curl: perpendicular accel proportional to spin & speed
+   const px=-s.vy/sp,py=s.vx/sp;s.vx+=px*s.spin*0.012*sp;s.vy+=py*s.spin*0.012*sp;
+   s.x+=s.vx;s.y+=s.vy;s.vx*=0.99;s.vy*=0.99;if(Math.hypot(s.vx,s.vy)<0.05){s.vx=s.vy=0}
+   if(s.x<W-8&&s.x>20&&s.y>28&&s.y<H-28){}else if(s.x>=W-8||s.y<=24||s.y>=H-24||s.x<10){s.dead=true;s.vx=s.vy=0;say('出界作废！')}
+ }}
+ // collisions elastic equal mass
+ for(let i=0;i<all.length;i++)for(let j=i+1;j<all.length;j++){const a=all[i],b=all[j];if(a.dead||b.dead)continue;const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy);
+  if(d>0&&d<R*2){const nx=dx/d,ny=dy/d,overlap=(R*2-d)/2;a.x-=nx*overlap;a.y-=ny*overlap;b.x+=nx*overlap;b.y+=ny*overlap;
+   const dvx=b.vx-a.vx,dvy=b.vy-a.vy,vn=dvx*nx+dvy*ny;if(vn<0){const imp=-vn*0.96;a.vx-=imp*nx;a.vy-=imp*ny;b.vx+=imp*nx;b.vy+=imp*ny;say('砰！撞上了！')}}}
+ if(state==='slide'&&!any){stones.push(cur);cur=null;nextTurn()}
+}
+function nextTurn(){
+ if(pLeft===0&&aLeft===0)return endRound();
+ turn=turn==='P'?'A':'P';newStone(turn);
+ if(turn==='A'){say('AI 出手…');setTimeout(aiShoot,700)}else say('轮到你：瞄准圆心，蓄力发射！')
+}
+function endRound(){
+ const alive=stones.filter(s=>!s.dead&&dist(s,house)<house.r[0]+R).sort((a,b)=>dist(a,house)-dist(b,house));
+ let pts=0,winner=null;
+ if(alive.length){winner=alive[0].who;for(const s of alive){if(s.who===winner)pts++;else break}}
+ if(winner==='P')pScore+=pts;else if(winner==='A')aScore+=pts;
+ say(winner?`本局 ${winner==='P'?'你':'AI'} 得 ${pts} 分！`:'本局无人得分');
+ if(round>=3){state='over';say(`🏆 比赛结束！你 ${pScore} : ${aScore} AI — ${pScore>aScore?'你赢了！🎉':pScore<aScore?'AI 获胜，再来一局？':'平局！'}`);updateHud();return}
+ round++;stones=[];pLeft=aLeft=8;turn=winner==='A'?'P':'A'; // loser first next round-ish
+ setTimeout(()=>{newStone(turn);if(turn==='A')setTimeout(aiShoot,700);say('新一局开始！')},1600);state='wait';updateHud();
+}
+function draw(){
+ // ice
+ const g=x.createLinearGradient(0,0,W,0);g.addColorStop(0,'#e8f7ff');g.addColorStop(.6,'#cfeeff');g.addColorStop(1,'#a8dcff');x.fillStyle=g;x.fillRect(0,0,W,H);
+ x.strokeStyle='rgba(56,150,220,.18)';for(let i=0;i<W;i+=46){x.beginPath();x.moveTo(i,0);x.lineTo(i,H);x.stroke()}
+ // lane lines
+ x.strokeStyle='#7cc4f5';x.lineWidth=3;x.beginPath();x.moveTo(40,60);x.lineTo(W-30,60);x.moveTo(40,H-60);x.lineTo(W-30,H-60);x.stroke();
+ x.strokeStyle='#ef4444';x.beginPath();x.moveTo(house.x,50);x.lineTo(house.x,H-50);x.stroke();
+ // house rings
+ const cols=['#2563eb','#ffffff','#ef4444','#ffffff'];
+ house.r.forEach((r,i)=>{x.beginPath();x.arc(house.x,house.y,r,0,7);x.fillStyle=cols[i];x.fill();x.strokeStyle='rgba(0,0,0,.15)';x.stroke()});
+ x.beginPath();x.arc(house.x,house.y,5,0,7);x.fillStyle='#111';x.fill();
+ // hack
+ x.fillStyle='#334155';x.fillRect(start.x-26,start.y-4,34,8);
+ // aim guide
+ if(state==='aim'&&cur&&turn==='P'){x.save();x.setLineDash([8,8]);x.strokeStyle='rgba(220,38,38,.75)';x.lineWidth=3;x.beginPath();x.moveTo(cur.x,cur.y);
+   let px=cur.x,py=cur.y,vx=Math.cos(aim)*(3.2+power*7.5),vy=Math.sin(aim)*(3.2+power*7.5);
+   for(let i=0;i<90;i++){const sp=Math.hypot(vx,vy);if(sp<.1)break;vx+=(-vy/sp)*spin*0.012*sp;vy+=(vx/sp)*spin*0.012*sp;px+=vx;py+=vy;vx*=.99;vy*=.99;x.lineTo(px,py)}x.stroke();x.restore();
+   x.fillStyle='#0f172a';x.font='bold 15px system-ui';x.fillText(`旋转 ${spin>0.05?'右旋':spin<-0.05?'左旋':'无'} ${Math.abs(spin).toFixed(1)}`,24,34)}
+ const all=cur?[...stones,cur]:stones;
+ for(const s of all){if(s.dead)continue;
+   x.beginPath();x.ellipse(s.x+3,s.y+6,R,R*0.82,0,0,7);x.fillStyle='rgba(15,60,100,.25)';x.fill();
+   const rg=x.createRadialGradient(s.x-6,s.y-7,3,s.x,s.y,R);rg.addColorStop(0,'#f8fafc');rg.addColorStop(.7,'#94a3b8');rg.addColorStop(1,'#475569');
+   x.beginPath();x.arc(s.x,s.y,R,0,7);x.fillStyle=rg;x.fill();x.strokeStyle='#334155';x.lineWidth=2;x.stroke();
+   x.beginPath();x.arc(s.x,s.y,R*0.58,0,7);x.fillStyle=s.who==='P'?'#dc2626':'#eab308';x.fill();
+   x.fillStyle='rgba(255,255,255,.9)';x.fillRect(s.x-9,s.y-3,18,6); // handle
+ }
+ if(state==='over'){x.fillStyle='rgba(7,26,46,.72)';x.fillRect(0,0,W,H);x.fillStyle='#fff';x.textAlign='center';x.font='900 54px system-ui';x.fillText(pScore>aScore?'🏆 你赢了！':pScore<aScore?'AI 获胜':'平局',W/2,H/2-10);x.font='700 30px system-ui';x.fillText(`${pScore} : ${aScore}`,W/2,H/2+42);x.textAlign='left'}
+}
+let last=0;function loop(t){if(charging&&state==='aim'&&turn==='P'){power=Math.min(1,power+0.012);updateHud()}physics();draw();requestAnimationFrame(loop)}
+cv.addEventListener('mousemove',e=>{if(state!=='aim'||turn!=='P')return;const r=cv.getBoundingClientRect();const mx=(e.clientX-r.left)*W/r.width,my=(e.clientY-r.top)*H/r.height;aim=Math.atan2(my-start.y,Math.max(60,mx-start.x))});
+cv.addEventListener('mousedown',()=>{if(turn==='P')charging=true});
+addEventListener('mouseup',()=>{if(charging){charging=false;if(power>0.03)shoot()}});
+$('shoot').onclick=()=>{if(power<0.05)power=0.55;shoot()};
+$('reset').onclick=()=>location.reload();
+addEventListener('keydown',e=>{if(e.code==='Space'){e.preventDefault();if(turn==='P')charging=true}
+ if(e.key==='ArrowLeft')aim-=0.012;if(e.key==='ArrowRight')aim+=0.012;
+ if(e.key==='a'||e.key==='A')spin=Math.max(-1.5,spin-0.25);if(e.key==='d'||e.key==='D')spin=Math.min(1.5,spin+0.25)});
+addEventListener('keyup',e=>{if(e.code==='Space'&&charging){charging=false;if(power>0.03)shoot()}});
+newStone('P');requestAnimationFrame(loop);
+</script></body></html>
